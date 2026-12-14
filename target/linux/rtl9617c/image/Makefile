@@ -133,4 +133,17 @@ define Device/youhua_pt1570_r10_4ge
 endef
 TARGET_DEVICES += youhua_pt1570_r10_4ge
 
+# 10G-EPON ONT, 1x 10GE (not described yet), 4x GE, USB. No WiFi, no FXS
+# codec and no FTTR FPGA, so no WIFI/FXS package sets: the vendor factory
+# volume carries no radio calibration either.
+define Device/vsol_v2905h
+  DEVICE_VENDOR := VSOL
+  DEVICE_MODEL := V2905H
+  DEVICE_VARIANT := 10GE + 4GE
+  SUPPORTED_DEVICES := vsol,v2905h
+  DEVICE_DTS := rtl9617c-vsol-v2905h
+  DEVICE_PACKAGES := $(RTL9617C_COMMON_PACKAGES)
+endef
+TARGET_DEVICES += vsol_v2905h
+
 $(eval $(call BuildImage))

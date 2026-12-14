@@ -1,0 +1,473 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+/dts-v1/;
+
+#include "rtk-taurus.dtsi"
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/linux-event-codes.h>
+#include <dt-bindings/leds/common.h>
+
+/*
+ * VSOL V2905H - RTL9615C "Taurus" 10G-EPON ONT, 1x 10GE + 4x GE + USB,
+ * no WiFi, no FXS codec, no FTTR FPGA.
+ *
+ * The board is the same Realtek reference layout as Youhua PT1570-R10-4GE:
+ * the vendor DTB's LED node carries exactly the same eleven lamps on the
+ * same bank0 pins and the same polarities, the reset key is bank0 pin8, and
+ * the USB VBUS line is bank3 pin4. It differs in the 10G jack (PT1570-R10 is
+ * 4x GE only) and in the factory volume (XML identity, no WiFi/BOSA
+ * calibration).
+ *
+ * Evidence used below, all from this unit's own flash and console:
+ *   mtd6/mtd9 vendor DTB (decompiled)  LED/pin/keys/reserved-memory
+ *   mtd5 ubi_Config scfg.txt           PHY_BASE_ADDR 1..4, port enable mask,
+ *                                      GE_PORT_BIT_MAP 0x1f, XGE 0x40
+ *   mtd1(env) mtdparts                 boot 0x200000, env 0x280000/0x40000,
+ *                                      env2 0x2c0000/0x40000,
+ *                                      static_conf 0x300000/0x40000,
+ *                                      ubi_device 0x340000..end
+ *   stock boot log (5.10.70)           ca_pmx_request_gpio global 8 (key),
+ *                                      100 (USB VBUS), 137 (PCIe0 reset),
+ *                                      "detect Eth PHY RTL8211 at PHY addr
+ *                                      1/2/3/4 -> port 0..3",
+ *                                      rtkbosa: SEMTECH GN28L96 found,
+ *                                      ca77xx-i2c f4329160 (hardware I2C)
+ *   /etc/scripts/set_lan_ge_to_fe.sh   "LAN0..LAN3" == switch port 0..3
+ *
+ * !!! BRING-UP CHECK !!!
+ *  - LAN label order is taken from that vendor script (port 0 = LAN0). If the
+ *    panel is silkscreened the other way round, only the labels here and in
+ *    board.d/02_network need to be flipped; PHY handles stay as they are.
+ *  - tx-disable-gpios points at bank0 pin15 like the PT1570-R10 reference.
+ *    The stock firmware never requests that line: it drives the laser through
+ *    ca_pon_laser_tx_disable_set()/aal_epon_laser_enable_set() in the MAC, so
+ *    the pin is only this driver's gate handle. Verify laser on/off on the
+ *    bench before shipping anything.
+ *  - The 10G jack is not described yet. It is switch port 6 behind an
+ *    RTL8261N (C45, MDIO address 8, USXGMII); this kernel has no rtl8261
+ *    driver, so declaring port@6 would only produce a dead netdev.
+ */
+/ {
+	model = "VSOL V2905H";
+	compatible = "vsol,v2905h", "realtek,rtl9617c";
+
+	aliases {
+		serial0 = &uart0;
+		i2c0 = &i2c0;
+		led-boot = &led_power;
+		led-failsafe = &led_power;
+		led-running = &led_power;
+		led-upgrade = &led_power;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+		bootargs = "earlycon console=ttyS0,115200n8 loglevel=7 ubi.fm_autoconvert=1 clk_ignore_unused coherent_pool=1M";
+		rootdisk = <&ubi_rootdisk>;
+	};
+
+	/*
+	 * Placeholder only: CONFIG_ARCH_FIXUP_FDT_MEMORY is on in the U-Boot
+	 * build, so /memory is rewritten from the real DRAM banks at boot. Keep
+	 * it at the stock 256 MiB part; a 1 GiB swap needs no edit here.
+	 */
+	memory@0 {
+		device_type = "memory";
+		reg = <0 0 0 0x10000000>;
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		lan_deepq: lan-deepq@c000000 {
+			reg = <0 0x0c000000 0 0x01500000>;
+		};
+		tz-smc@eeff000 {
+			reg = <0 0x0eeff000 0 0x1000>;
+			no-map;
+		};
+		ramoops@ff80000 {
+			compatible = "ramoops";
+			reg = <0 0x0ff80000 0 0x40000>;
+			record-size = <0x10000>;
+			console-size = <0x10000>;
+			pmsg-size = <0x10000>;
+		};
+		tz@ffc0000 {
+			reg = <0 0x0ffc0000 0 0x40000>;
+		};
+		/*
+		 * PE0/PE1 ATU windows shadow these physical DDR regions with PE
+		 * firmware and NI/PCIe/DMA MMIO. Keep Linux skb/DMA pools out.
+		 * The 0x1fc00000 window is above a 256 MiB part and harmless: it
+		 * becomes real on the 1 GiB board without any DTS change.
+		 */
+		pe-atu-shadow@fc00000 {
+			reg = <0 0x0fc00000 0 0x00010000>,
+			      <0 0x10000000 0 0x00100000>,
+			      <0 0x11000000 0 0x00100000>,
+			      <0 0x12000000 0 0x00100000>,
+			      <0 0x13000000 0 0x00100000>,
+			      <0 0x1fc00000 0 0x00010000>;
+			no-map;
+		};
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		/* vendor: led-gpio = <&gpio0 2 1> */
+		internet {
+			label = "LED_PPP_G";
+			gpios = <&gpio_bank0 2 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+		/* vendor: led-gpio = <&gpio0 10 1> */
+		los {
+			label = "LED_LOS";
+			gpios = <&gpio_bank0 10 GPIO_ACTIVE_LOW>;
+		};
+		/* vendor: led-gpio = <&gpio0 7 0>, trigger usbdev */
+		usb0 {
+			label = "LED_USB0";
+			gpios = <&gpio_bank0 7 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "usbport";
+			trigger-sources = <&usb_port1>;
+		};
+		/* vendor: led-gpio = <&gpio0 9 1> */
+		pon {
+			label = "LED_PON";
+			gpios = <&gpio_bank0 9 GPIO_ACTIVE_LOW>;
+		};
+		/* vendor: led-gpio = <&gpio0 11 0> */
+		led_power: power {
+			label = "LED_PWR_G";
+			gpios = <&gpio_bank0 11 GPIO_ACTIVE_HIGH>;
+			default-state = "on";
+		};
+		/* vendor: led-gpio = <&gpio0 12 0>; no codec on this SKU */
+		phone {
+			label = "LED_FXS";
+			gpios = <&gpio_bank0 12 GPIO_ACTIVE_HIGH>;
+		};
+		/* vendor: led-gpio = <&gpio0 4 1> .. <&gpio0 0 1> */
+		lan1 {
+			label = "LED_EPHY0";
+			gpios = <&gpio_bank0 4 GPIO_ACTIVE_LOW>;
+		};
+		lan2 {
+			label = "LED_EPHY1";
+			gpios = <&gpio_bank0 3 GPIO_ACTIVE_LOW>;
+		};
+		lan3 {
+			label = "LED_EPHY2";
+			gpios = <&gpio_bank0 1 GPIO_ACTIVE_LOW>;
+		};
+		lan4 {
+			label = "LED_EPHY3";
+			gpios = <&gpio_bank0 0 GPIO_ACTIVE_LOW>;
+		};
+		/* vendor: led-gpio = <&gpio0 6 1> */
+		usb1 {
+			label = "LED_USB1";
+			gpios = <&gpio_bank0 6 GPIO_ACTIVE_LOW>;
+		};
+	};
+
+	/* The vendor key node has exactly one button. */
+	gpio-keys {
+		compatible = "gpio-keys";
+
+		reset {
+			label = "reset";
+			linux,code = <KEY_RESTART>;
+			gpios = <&gpio_bank0 8 GPIO_ACTIVE_LOW>;
+			debounce-interval = <60>;
+		};
+	};
+};
+
+&gpio0 {
+	status = "okay";
+};
+
+/*
+ * The stock firmware probes the BOSA over the hardware I2C controller at
+ * 0xf4329160 (log: "ca77xx-i2c f4329160.i2c"), so do not add scl/sda GPIOs
+ * here - that would force the bit-banged recovery path.
+ */
+&i2c0 {
+	status = "okay";
+
+	bosa0: optical-front-end@51 {
+		compatible = "realtek,rtl9617c-bosa";
+		reg = <0x51>;
+		/*
+		 * No calibration cell: the factory volume holds 0xff over the
+		 * whole 0x4000 slot (the stock rootfs also falls back to its
+		 * built-in "general file"), and the driver treats a missing
+		 * cell as "no calibration".
+		 */
+	};
+};
+
+&mdio {
+	status = "okay";
+
+	/* The four GE jacks are switch ports 0..3 on the built-in GPHYs. */
+	phy1: ethernet-phy@1 {
+		reg = <1>;
+	};
+	phy2: ethernet-phy@2 {
+		reg = <2>;
+	};
+	phy3: ethernet-phy@3 {
+		reg = <3>;
+	};
+	phy4: ethernet-phy@4 {
+		reg = <4>;
+	};
+};
+
+&ni {
+	memory-region = <&lan_deepq>;
+	nvmem-cells = <&base_mac 0>;
+	nvmem-cell-names = "mac-address";
+	status = "okay";
+
+	ethernet-ports {
+		/*
+		 * All four LAN ports carry the base MAC on purpose: the factory
+		 * volume only reserves three addresses (config_hs.xml
+		 * ELAN_MAC_ADDR with count 3), so base+1..base+4 would run past
+		 * the allocation. Every port lands in br-lan, which has a single
+		 * MAC anyway; PON keeps its own EPON_MAC cell below.
+		 */
+		port@0 {
+			reg = <0>;
+			label = "lan1";
+			nvmem-cells = <&base_mac 0>;
+			nvmem-cell-names = "mac-address";
+			phy-mode = "internal";
+			phy-handle = <&phy1>;
+		};
+		port@1 {
+			reg = <1>;
+			label = "lan2";
+			nvmem-cells = <&base_mac 0>;
+			nvmem-cell-names = "mac-address";
+			phy-mode = "internal";
+			phy-handle = <&phy2>;
+		};
+		port@2 {
+			reg = <2>;
+			label = "lan3";
+			nvmem-cells = <&base_mac 0>;
+			nvmem-cell-names = "mac-address";
+			phy-mode = "internal";
+			phy-handle = <&phy3>;
+		};
+		port@3 {
+			reg = <3>;
+			label = "lan4";
+			nvmem-cells = <&base_mac 0>;
+			nvmem-cell-names = "mac-address";
+			phy-mode = "internal";
+			phy-handle = <&phy4>;
+		};
+	};
+};
+
+&pon {
+	status = "okay";
+	nvmem-cells = <&epon_mac 0>, <&base_mac 0>, <&pon_sn>,
+		      <&pon_vendor_id>, <&oam_model>, <&equipment_id>,
+		      <&hardware_version>, <&software_version>, <&omcc_version>;
+	nvmem-cell-names = "mac-address", "base-mac", "pon-serial",
+			   "pon-vendor-id", "oam-model", "equipment-id",
+			   "hardware-version", "software-version", "omcc-version";
+	realtek,optical-front-end = <&bosa0>;
+	/* See BRING-UP CHECK above: reference-board pin, stock uses registers. */
+	tx-disable-gpios = <&gpio_bank0 15 GPIO_ACTIVE_HIGH>;
+	/* scfg.txt: CFG_ID_PON_LASER_BURST_POLARITY = 0x00 */
+	realtek,burst-polarity = <0>;
+	realtek,los-invert = <0>;
+	/* One UNI per GE switch port, in panel order. */
+	realtek,uni-ports = /bits/ 8 <0 1 2 3>;
+};
+
+&qspi {
+	status = "okay";
+
+	flash@0 {
+		compatible = "spi-nand";
+		reg = <0>;
+		/*
+		 * Vendor DTB sf-ctrl@f4324000 says <1>/<1> for both directions;
+		 * the stock boot log reads W25N01KVZEIR with the same setting.
+		 */
+		spi-tx-bus-width = <1>;
+		spi-rx-bus-width = <1>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "boot";
+				reg = <0x0 0x200000>;
+				read-only;
+			};
+			partition@280000 {
+				label = "env";
+				reg = <0x280000 0x40000>;
+				read-only;
+			};
+			partition@2c0000 {
+				label = "env2";
+				reg = <0x2c0000 0x40000>;
+				read-only;
+			};
+			partition@300000 {
+				label = "static_conf";
+				reg = <0x300000 0x40000>;
+				read-only;
+			};
+
+			/*
+			 * 0x7cc0000 is the whole rest of the stock 128 MiB die
+			 * (0x8000000 - 0x340000), the same figure the U-Boot
+			 * MTDPART_SIZ_FULL probe yields. A 256 MiB die needs
+			 * 0xfcc0000 here as well as in U-Boot.
+			 */
+			ubi_partition: partition@340000 {
+				label = "ubi_device";
+				reg = <0x340000 0x7cc0000>;
+				compatible = "linux,ubi";
+
+				volumes {
+					ubi_rootdisk: ubi-volume-fit {
+						volname = "fit";
+					};
+
+					ubi_factory: ubi-volume-factory {
+						volname = "factory";
+
+						/*
+						 * Identity block at the same fixed offsets
+						 * rtl9617c-factory writes for this model.
+						 * No 0x2000/0x3000 WiFi calibration and
+						 * no 0x4000 BOSA slot: this SKU has no
+						 * radio and no BOSA calibration data
+						 * (all 0xff).
+						 */
+						nvmem-layout {
+							compatible = "fixed-layout";
+							#address-cells = <1>;
+							#size-cells = <1>;
+
+							base_mac: mac-address@1000 {
+								compatible = "mac-base";
+								reg = <0x1000 0x6>;
+								#nvmem-cell-cells = <1>;
+							};
+
+							mac_count: mac-count@1006 {
+								reg = <0x1006 0x4>;
+							};
+
+							epon_mac: mac-address@1010 {
+								compatible = "mac-base";
+								reg = <0x1010 0x6>;
+								#nvmem-cell-cells = <1>;
+							};
+
+							pon_sn: pon-serial@1020 {
+								reg = <0x1020 0x10>;
+							};
+
+							device_sn: device-serial@1030 {
+								reg = <0x1030 0x20>;
+							};
+
+							pon_vendor_id: pon-vendor-id@1050 {
+								reg = <0x1050 0x10>;
+							};
+
+							oam_model: oam-model@1060 {
+								reg = <0x1060 0x10>;
+							};
+
+							equipment_id: equipment-id@1070 {
+								reg = <0x1070 0x20>;
+							};
+
+							hardware_version: hardware-version@1090 {
+								reg = <0x1090 0x20>;
+							};
+
+							software_version: software-version@10b0 {
+								reg = <0x10b0 0x20>;
+							};
+
+							omcc_version: omcc-version@10d0 {
+								reg = <0x10d0 0x10>;
+							};
+						};
+					};
+				};
+			};
+		};
+	};
+};
+
+/*
+ * Not enabled:
+ *  - pcie0: the stock log requests its reset line (global 137) but no PCIe
+ *    device is populated on this SKU.
+ *  - port 6: the 10G jack's RTL8261N, see BRING-UP CHECK.
+ *  - pcie1/pcie2, WiFi, FXS and FTTR nodes: no hardware.
+ */
+
+&serdes {
+	status = "okay";
+};
+
+&uart0 {
+	status = "okay";
+};
+
+&watchdog {
+	reset-on-timeout;
+	delay-reset = <134>;
+	status = "okay";
+};
+
+&usb_hsphy {
+	status = "okay";
+};
+
+/* Stock log: ca_pmx_request_gpio global 100 = bank3 pin4 (vendor 0x2e 0x04). */
+&usb_ssphy {
+	usb-vbus-gpios = <&gpio_bank3 4 GPIO_ACTIVE_HIGH>;
+	status = "okay";
+};
+
+&usb3 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	/*
+	 * No maximum-speed cap: the vendor DTB populates the full USB3 PHY
+	 * (u3host/u3ext register ranges plus the S2/S3 USB3 port phys), and
+	 * dwc3 falls back to high-speed by itself if the SS pair is not wired.
+	 */
+	status = "okay";
+
+	usb_port1: port@1 {
+		reg = <1>;
+		#trigger-source-cells = <0>;
+	};
+};

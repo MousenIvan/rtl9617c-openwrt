@@ -46,6 +46,16 @@ tianyi,tyfca1-2p5g)
     ucidef_set_led_netdev "lan1" "LAN1" "LED_EPHY0" "lan1"
     ucidef_set_led_netdev "lan2" "LAN2" "LED_EPHY1" "lan2"
 	;;
+vsol,v2905h)
+    # Panel order follows the vendor's set_lan_ge_to_fe.sh, where LAN0..LAN3
+    # are switch ports 0..3, i.e. LED_EPHY0..3 in the same order as the DTS
+    # lan1..lan4 labels.
+    ucidef_set_led_netdev "wan" "WAN" "LED_PPP_G" "pppoe-wan" "link"
+    ucidef_set_led_netdev "lan1" "LAN1" "LED_EPHY0" "lan1"
+    ucidef_set_led_netdev "lan2" "LAN2" "LED_EPHY1" "lan2"
+    ucidef_set_led_netdev "lan3" "LAN3" "LED_EPHY2" "lan3"
+    ucidef_set_led_netdev "lan4" "LAN4" "LED_EPHY3" "lan4"
+	;;
 esac
 
 board_config_flush
