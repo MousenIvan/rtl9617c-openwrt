@@ -17,7 +17,8 @@ platform_check_image() {
 	tianyi,tyfza1-4ge|\
 	tianyi,tyfza1-2p5g-asic|\
 	tianyi,tyfza1-4ge-asic|\
-	tianyi,tyfca1-2p5g)
+	tianyi,tyfca1-2p5g|\
+	vsol,v2905h)
 		fit_check_image "$1"
 		;;
 	*)
@@ -40,7 +41,8 @@ platform_do_upgrade() {
 	tianyi,tyfza1-4ge|\
 	tianyi,tyfza1-2p5g-asic|\
 	tianyi,tyfza1-4ge-asic|\
-	tianyi,tyfca1-2p5g)
+	tianyi,tyfca1-2p5g|\
+	vsol,v2905h)
 		fit_do_upgrade "$1"
 		;;
 	*)

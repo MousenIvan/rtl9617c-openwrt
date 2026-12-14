@@ -142,7 +142,8 @@ define Device/vsol_v2905h
   DEVICE_VARIANT := 10GE + 4GE
   SUPPORTED_DEVICES := vsol,v2905h
   DEVICE_DTS := rtl9617c-vsol-v2905h
-  DEVICE_PACKAGES := $(RTL9617C_COMMON_PACKAGES)
+  DEVICE_PACKAGES := $(RTL9617C_COMMON_PACKAGES) \
+	luci luci-theme-argon luci-app-argon-config
 endef
 TARGET_DEVICES += vsol_v2905h
 
