@@ -23,6 +23,10 @@
 #define TAURUS_SDS_IFACE_SEL		GENMASK(4, 0)
 #define TAURUS_SDS_IFACE_SGMII		0x02
 #define TAURUS_SDS_IFACE_2500BASEX	0x12
+/* Port 6 USXGMII/10.3125G, from the stock /etc/serdes config: the
+ * vendor's aal_sds_mode_set() writes 0x0d to QX_MODE for this profile.
+ */
+#define TAURUS_SDS_IFACE_USXGMII	0x0d
 #define TAURUS_SDS_LANE_MODE(n)		(0x08 + (n) * 4)
 #define TAURUS_SDS_LANE_MODE_WORD	GENMASK(16, 0)
 #define TAURUS_SDS_MISC			0x18
@@ -32,6 +36,7 @@
 #define TAURUS_SDS_MODE_SGMII_100	0x4cf5
 #define TAURUS_SDS_MODE_SGMII_1000	0x4cf6
 #define TAURUS_SDS_MODE_2500BASEX	0x5cf5
+#define TAURUS_SDS_MODE_USXGMII_10G	0x5cf6
 #define TAURUS_SDS_STAT34		0x34
 #define TAURUS_SDS_IND_CMD		0x4c
 #define TAURUS_SDS_IND_CMD_BUSY		BIT(31)
@@ -237,6 +242,43 @@ static const struct taurus_sds_page taurus_sds_2500basex[] = {
 	},
 };
 
+
+/*
+ * P6 USXGMII 10.3125G, ported from the stock rootfs file
+ * /etc/serdes/p6_serdes_usxgmii_10g.txt ("RL6706_P6_XFI_10P3125G_20220315").
+ * The common pages 0x21/0x36 the stock file starts with are already covered by
+ * taurus_sds_common, so only the three mode pages remain here.
+ */
+static const struct taurus_sds_page taurus_sds_usxgmii_10g[] = {
+	{
+		.page = 0x2e,
+		.val = {
+			0x9a45, 0x3c30, 0xf0f0, 0xf0f9, 0x1e40, 0x878c, 0x1dc8, 0x3224,
+			0xd125, 0x2504, 0x4000, 0x2424, 0x4a12, 0x5f04, 0x0056, 0x4c58,
+			0x89b3, 0xf0ae, 0xf060, 0x1e22, 0x200a, 0xfb69, 0x1597, 0xf0f0,
+			0xf0f2, 0xf0f0, 0x5ae8, 0x0100, 0xf0f0, 0x0000, 0xa128, 0x4168,
+		},
+	},
+	{
+		.page = 0x2f,
+		.val = {
+			0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
+			0x0000, 0x5840, 0xff27, 0xd800, 0x0080, 0x8000, 0x4000, 0x180c,
+			0x0004, 0x03fc, 0x86ff, 0x0020, 0xf0ff, 0xffff, 0xffff, 0x3e00,
+			0x0000, 0x0500, 0x07ff, 0x0fe8, 0x3fdf, 0x001e, 0x8000, 0x0000,
+		},
+	},
+	{
+		.page = 0x3c,
+		.val = {
+			0x0018, 0x11e0, 0x03ff, 0x0233, 0x4000, 0x0000, 0x0000, 0x0035,
+			0x1800, 0x4000, 0x0000, 0x0294, 0x0294, 0x8007, 0x0012, 0x490b,
+			0x01c7, 0x0000, 0xfe00, 0x0000, 0x0007, 0x0000, 0x0000, 0x0000,
+			0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
+		},
+	},
+};
+
 static const struct taurus_lane_reg taurus_lane_1000[] = {
 	{ 4, 0x3f, 0x30 },
 	{ 12, 0x3e, 0x38 },
@@ -293,6 +335,14 @@ static const struct taurus_serdes_mode taurus_serdes_modes[] = {
 		.speed = SPEED_2500,
 		.pages = taurus_sds_2500basex,
 		.num_pages = ARRAY_SIZE(taurus_sds_2500basex),
+	},
+	{
+		.interface = PHY_INTERFACE_MODE_USXGMII,
+		.mode = TAURUS_SDS_MODE_USXGMII_10G,
+		.iface = TAURUS_SDS_IFACE_USXGMII,
+		.speed = SPEED_10000,
+		.pages = taurus_sds_usxgmii_10g,
+		.num_pages = ARRAY_SIZE(taurus_sds_usxgmii_10g),
 	},
 };
 
@@ -356,6 +406,10 @@ static int taurus_sds_configure(struct taurus_serdes *serdes,
 	for (lane = 0; lane < TAURUS_SDS_LANES; lane++)
 		taurus_sds_rmw(serdes->sds + TAURUS_SDS_LANE_MODE(lane),
 			       TAURUS_SDS_LANE_MODE_WORD, mode->mode);
+	/* The stock USXGMII 10G sequence forces auto-negotiation on. */
+	if (mode->interface == PHY_INTERFACE_MODE_USXGMII)
+		taurus_sds_rmw(serdes->sds + TAURUS_SDS_MISC,
+			       TAURUS_SDS_MISC_FORCE_AN, TAURUS_SDS_MISC_FORCE_AN);
 	if (cane_fpga && serdes->p6_fpga_mode == TAURUS_P6_FPGA_CANE)
 		taurus_sds_rmw(serdes->sds + TAURUS_SDS_MISC,
 			       TAURUS_SDS_MISC_FORCE_AN, 0);

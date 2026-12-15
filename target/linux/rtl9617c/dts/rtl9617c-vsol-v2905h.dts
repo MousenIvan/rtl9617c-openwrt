@@ -43,9 +43,10 @@
  *    ca_pon_laser_tx_disable_set()/aal_epon_laser_enable_set() in the MAC, so
  *    the pin is only this driver's gate handle. Verify laser on/off on the
  *    bench before shipping anything.
- *  - The 10G jack is not described yet. It is switch port 6 behind an
- *    RTL8261N (C45, MDIO address 8, USXGMII); this kernel has no rtl8261
- *    driver, so declaring port@6 would only produce a dead netdev.
+ *  - The 10G jack is switch port 6 behind an RTL8261N (C45, MDIO address 8,
+ *    USXGMII). It is described below as port@6/phy10g; the driver side uses
+ *    the in-kernel Realtek RTL8261N support plus the stock USXGMII SerDes
+ *    profile, still to be validated against a 10G link partner.
  */
 / {
 	model = "VSOL V2905H";
@@ -229,6 +230,21 @@
 	phy4: ethernet-phy@4 {
 		reg = <4>;
 	};
+
+	/*
+	 * 10G jack: RTL8261N behind switch port 6 in USXGMII mode.
+	 * Stock log: extGphy maps port 6 to MDIO address 8, resets it via
+	 * GPIO 128 (bank4 pin0, global), and rtkMSphy reports
+	 * "RTL8261N identified [Port 6] [phyAddr 8] / Set port 6 as USXGMII".
+	 * It answers C45 registers only, hence the ieee802.3-c45 compatible.
+	 */
+	phy10g: ethernet-phy@8 {
+		compatible = "ethernet-phy-ieee802.3-c45";
+		reg = <8>;
+		reset-gpios = <&gpio_bank4 0 GPIO_ACTIVE_LOW>;
+		reset-assert-us = <10000>;
+		reset-deassert-us = <100000>;
+	};
 };
 
 &ni {
@@ -276,6 +292,23 @@
 			nvmem-cell-names = "mac-address";
 			phy-mode = "internal";
 			phy-handle = <&phy4>;
+		};
+		/*
+		 * 10G jack, switch port 6 + RTL8261N at MDIO 8 (USXGMII).
+		 * !!! BRING-UP CHECK !!!
+		 * The kernel realtek PHY driver handles RTL8261N and this tree
+		 * now carries the vendor p6_serdes_usxgmii_10g profile plus the
+		 * stock __p6_mac_10g_config register sequence, but no 10G link
+		 * partner has been tested yet.
+		 */
+		port@6 {
+			reg = <6>;
+			label = "10g";
+			nvmem-cells = <&base_mac 0>;
+			nvmem-cell-names = "mac-address";
+			phy-mode = "usxgmii";
+			phy-handle = <&phy10g>;
+			phys = <&serdes_p6>;
 		};
 	};
 };
